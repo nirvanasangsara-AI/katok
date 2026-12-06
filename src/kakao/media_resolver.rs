@@ -828,13 +828,25 @@ fn is_public_ipv4(address: Ipv4Addr) -> bool {
 }
 
 fn is_public_ipv6(address: Ipv6Addr) -> bool {
+    // Same non-global set as Rust's `Ipv6Addr::is_global`, which is still
+    // unstable, plus deprecated site-local `fec0::/10`. Local-use translation
+    // `64:ff9b:1::/48` is rejected outright; the well-known NAT64 prefix is
+    // judged by the IPv4 address it embeds.
     let segments = address.segments();
     if address.is_unspecified()
         || address.is_loopback()
         || address.is_multicast()
-        || (segments[0] & 0xfe00) == 0xfc00
-        || (segments[0] & 0xffc0) == 0xfe80
-        || (segments[0] == 0x2001 && segments[1] == 0x0db8)
+        || address.is_unique_local()
+        || address.is_unicast_link_local()
+        || (segments[0] & 0xffc0) == 0xfec0
+        || matches!(segments, [0x64, 0xff9b, 1, ..])
+        || matches!(segments, [0x100, 0, 0, 0, ..])
+        || matches!(segments, [0x2001, 0x0db8, ..] | [0x3fff, 0..=0x0fff, ..])
+        || (segments[0] == 0x2001 && segments[1] == 0x0002 && segments[2] == 0)
+        || matches!(segments, [0x5f00, ..])
+        || matches!(segments, [0x2002, ..])
+        || (segments[0] == 0x2001 && segments[1] < 0x0200)
+        || address.to_ipv4_mapped().is_some()
     {
         return false;
     }
@@ -846,23 +858,14 @@ fn is_public_ipv6(address: Ipv6Addr) -> bool {
 
 fn embedded_ipv4(address: Ipv6Addr) -> Option<Ipv4Addr> {
     let segments = address.segments();
-    let mapped = segments[..5] == [0, 0, 0, 0, 0] && segments[5] == 0xffff;
     let compatible = segments[..6] == [0, 0, 0, 0, 0, 0];
     let nat64 = segments[0] == 0x0064 && segments[1] == 0xff9b && segments[2..6] == [0, 0, 0, 0];
-    if mapped || compatible || nat64 {
+    if compatible || nat64 {
         return Some(Ipv4Addr::new(
             (segments[6] >> 8) as u8,
             segments[6] as u8,
             (segments[7] >> 8) as u8,
             segments[7] as u8,
-        ));
-    }
-    if segments[0] == 0x2002 {
-        return Some(Ipv4Addr::new(
-            (segments[1] >> 8) as u8,
-            segments[1] as u8,
-            (segments[2] >> 8) as u8,
-            segments[2] as u8,
         ));
     }
     None
@@ -1253,6 +1256,28 @@ mod tests {
         reject_non_public_resolution("https://[2606:4700:4700::1111]/image")
             .expect("public IPv6 literal");
         reject_non_public_resolution("https://1.1.1.1/image").expect("public IPv4 literal");
+        reject_non_public_resolution("https://[64:ff9b::1.1.1.1]/image")
+            .expect("NAT64 of a public IPv4 address");
+
+        for url in [
+            "https://[64:ff9b:1::1]/image",
+            "https://[100::1]/image",
+            "https://[2001:2::1]/image",
+            "https://[2001:db8::1]/image",
+            "https://[3fff::1]/image",
+            "https://[5f00::1]/image",
+            "https://[fec0::1]/image",
+            "https://[2002:c0a8:1::]/image",
+            "https://[64:ff9b::192.168.0.1]/image",
+            "https://[::192.168.0.1]/image",
+            "https://[::ffff:10.0.0.1]/image",
+        ] {
+            let err = reject_non_public_resolution(url).expect_err(url);
+            assert!(
+                err.to_string().contains("not public"),
+                "{url} was accepted: {err}"
+            );
+        }
 
         let ipv6_loopback =
             reject_non_public_resolution("https://[::1]/image").expect_err("IPv6 loopback");

@@ -7,7 +7,7 @@
 - The message archive and vector store are created mode `0600` and are not opened through a symbolic link. Decrypted media files and semantic documents are written mode `0600`.
 - `semantic_dir` must resolve inside the data directory and must not itself be a symbolic link. `wipe-index` refuses a target outside that directory and refuses to delete through a symlink, so an in-tree link cannot erase the directory it points at.
 - `ensure_private_dir` no longer changes the mode of a shared system directory such as `/tmp` or `/`.
-- CDN fetches allow HTTPS only, reject credentials, local names, and non-public addresses (including DNS answers), do not follow redirects, and omit signed query strings from errors.
+- CDN fetches allow HTTPS only, reject credentials, local names, and non-public addresses (including DNS answers, the local-use prefix `64:ff9b:1::/48`, and the other non-global IPv6 ranges), do not follow redirects, and omit signed query strings from errors.
 - A SQLCipher passphrase is accepted only when it is 256 lowercase hex characters, which is the form key derivation produces.
 - CI pins GitHub Actions to commit SHAs, runs `cargo audit`, and scans the published tree for secrets, including Cargo registry `token` values and crates.io `cio` tokens. `SECURITY.md` documents how to report a vulnerability.
 - Updated dependencies to current compatible releases. `rusqlite` 0.43 brings `libsqlite3-sys` 0.40 and SQLCipher built on SQLite 3.54.1, which fixes RUSTSEC-2026-0459 (uninitialized page-cache memory when a database and its WAL disagree on page size). `cargo audit` still warns that `chrono` and the transitive `paste` crate are unmaintained; neither warning has a patched release.
