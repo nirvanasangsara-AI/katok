@@ -19,11 +19,8 @@ fn main() -> Result<()> {
     };
     ensure_private_dir(&data_dir).context("create private data directory")?;
     let archive_path = data_dir.join("archive.sqlite3");
-    let semantic_dir = if config.semantic_dir.is_absolute() {
-        config.semantic_dir.clone()
-    } else {
-        data_dir.join(&config.semantic_dir)
-    };
+    let semantic_dir = katok::paths::resolve_inside_data_dir(&data_dir, &config.semantic_dir)
+        .context("semantic_dir must stay inside the data directory")?;
 
     commands::run(cli.command, config, data_dir, archive_path, semantic_dir)
 }

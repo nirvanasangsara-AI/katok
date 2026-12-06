@@ -68,12 +68,21 @@ pub fn probe_database(path: &Path, key: &str) -> Result<bool> {
 }
 
 pub(crate) fn open_database(path: &Path, key: &str) -> Result<Connection> {
+    // The passphrase is interpolated into a SQL literal. Accept only the
+    // 256-lowercase-hex form `secure_key` produces so a malformed value cannot
+    // change the statement.
+    if !is_sqlcipher_passphrase(key) {
+        return Err(Error::Kakao(
+            "refusing SQLCipher key that is not 256 lowercase hex characters".to_string(),
+        ));
+    }
     let conn = Connection::open_with_flags(
         path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )
     .map_err(Error::Sql)?;
-    // The 256-hex key is ASCII hex, safe to interpolate inside single quotes.
     // The passphrase must be applied BEFORE `cipher_compatibility`; setting the
     // compatibility level first resets cipher state and yields "file is not a
     // database" against the bundled SQLCipher 4.5.x. `key` first then compat 3
@@ -88,6 +97,13 @@ pub(crate) fn open_database(path: &Path, key: &str) -> Result<Connection> {
     })
     .map_err(Error::Sql)?;
     Ok(conn)
+}
+
+fn is_sqlcipher_passphrase(key: &str) -> bool {
+    key.len() == 256
+        && key
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 fn account_hash(user_id: i64) -> String {
@@ -599,6 +615,20 @@ mod tests {
         assert_eq!(classify_room(1, 999, 5), "direct"); // directChatMemberUserId > 0
         assert_eq!(classify_room(1, 0, 5), "group");
         assert_eq!(classify_room(4, 0, 100), "group");
+    }
+
+    #[test]
+    fn sqlcipher_key_must_be_lowercase_hex_before_it_reaches_sql() {
+        let err = open_database(
+            Path::new("unused.db"),
+            "not-a-key'; DROP TABLE messages; --",
+        )
+        .expect_err("malformed key");
+        let message = err.to_string();
+        assert!(message.contains("256 lowercase hex"));
+        assert!(!message.contains("DROP TABLE"));
+        assert!(!is_sqlcipher_passphrase("ABCD"));
+        assert!(is_sqlcipher_passphrase(&"ab".repeat(128)));
     }
 
     #[test]

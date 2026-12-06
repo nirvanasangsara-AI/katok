@@ -1,0 +1,16 @@
+title = "katok"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "CI references the registry token by name and never inlines a value."
+regexes = [
+  '''secrets\.CARGO_REGISTRY_TOKEN''',
+  '''CARGO_REGISTRY_TOKEN''',
+]
+paths = [
+  '''(^|/)tests/fixtures/''',
+  '''(^|/)docs/assets/''',
+  '''(^|/)target/''',
+]

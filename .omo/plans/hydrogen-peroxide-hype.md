@@ -179,7 +179,7 @@ Wave 4: Tasks 10, 11
   **Parallelization**: Can Parallel: YES | Wave 1 | Blocks: 4 | Blocked By: 1
 
   **References**:
-  - Pattern: `/Users/jeffrey/.codex/skills/kakaotalk-mac/SKILL.md` - read-only command list and permission failure modes.
+  - Pattern: local `kakaotalk-mac` skill command list and permission failure modes. Do not commit that skill or any home-directory path.
   - Pattern: `README.md` - source adapter direction.
 
   **Acceptance Criteria**:
@@ -414,7 +414,7 @@ Wave 4: Tasks 10, 11
 
   **References**:
   - Pattern: `README.md` - existing research notes to refresh.
-  - Pattern: `/Users/jeffrey/.codex/skills/kakaotalk-mac/SKILL.md` - macOS permission failure modes.
+  - Pattern: local `kakaotalk-mac` skill notes on macOS permission failure modes. Do not commit a home-directory path.
   - External verification: `git ls-remote` confirmed `NomaDamas/MinSync`, `silver-flight-group/kakaocli`, `JungHoonGhae/openkakao-cli`, `teddylee777/kakaotalk-gpt`, and `jinaai/jina-embeddings-v4` exist.
 
   **Acceptance Criteria**:
@@ -448,7 +448,7 @@ Wave 4: Tasks 10, 11
 
   **References**:
   - Pattern: `AGENTS.md` - keep agent skill thin.
-  - Pattern: `/Users/jeffrey/.codex/skills/kakaotalk-mac/SKILL.md` - privacy wording style.
+  - Pattern: local `kakaotalk-mac` skill privacy wording. Do not commit a home-directory path.
 
   **Acceptance Criteria**:
   - [ ] `cargo test --workspace task_11_skill_examples_match_cli_help` fails before implementation and passes after using snapshot/fixture checks.

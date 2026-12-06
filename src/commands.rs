@@ -85,7 +85,7 @@ pub(crate) fn run(
             out,
             json,
         } => run_transcript(&chat, since.as_deref(), out, json, &archive_path, &data_dir),
-        Commands::WipeIndex { yes, json } => run_wipe_index(yes, json, &semantic_dir),
+        Commands::WipeIndex { yes, json } => run_wipe_index(yes, json, &semantic_dir, &data_dir),
         #[cfg(all(target_os = "macos", feature = "private-send"))]
         Commands::Send {
             room,
@@ -566,11 +566,20 @@ fn run_chunks(chat: &str, json: bool, archive_path: &Path) -> Result<()> {
     print_payload(json, &chunks)
 }
 
-fn run_wipe_index(yes: bool, json: bool, semantic_dir: &Path) -> Result<()> {
+fn run_wipe_index(yes: bool, json: bool, semantic_dir: &Path, data_dir: &Path) -> Result<()> {
     if !yes {
         anyhow::bail!("refusing to wipe semantic index without --yes");
     }
     if semantic_dir.exists() {
+        let metadata = std::fs::symlink_metadata(semantic_dir)
+            .context("inspect semantic index before wiping it")?;
+        if metadata.file_type().is_symlink() {
+            anyhow::bail!("refusing to wipe a semantic index path that is a symbolic link");
+        }
+        katok::paths::ensure_deletable_child(data_dir, semantic_dir)
+            .context("refusing to wipe a semantic index outside the data directory")?;
+        // Delete this directory, not a canonicalized path. Canonicalizing
+        // first follows a symlink and would remove the link target.
         std::fs::remove_dir_all(semantic_dir).context("remove semantic index")?;
     }
     print_payload(json, &serde_json::json!({"semantic_removed": true}))

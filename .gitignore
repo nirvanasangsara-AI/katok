@@ -4,9 +4,22 @@
 *.key
 *.pem
 *.p12
+*.pfx
+*.crt
+*.cer
+*.kdbx
+*.ovpn
 *.sqlite-key
+id_rsa
+id_ed25519
+id_ecdsa
+id_dsa
+.cargo/credentials
+.cargo/credentials.toml
 auth-cache*.json
+auth.json
 kakaotalk-mac-auth.json
+secrets/
 # katok native KakaoTalk reader cache ({user_id, uuid} only, never the key)
 kakao/auth.json
 **/kakao/auth.json
@@ -51,10 +64,19 @@ venv/
 __pycache__/
 *.pyc
 
+# Local exports of conversation content
+/exports/
+/transcripts/
+/media/
+*.sql
+*.dump
+
 # OS/editor
 .DS_Store
 .idea/
 .vscode/
+*.swp
+*~
 
 # Personal project notes, never committed (public fork)
 CLAUDE.local.md

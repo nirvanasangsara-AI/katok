@@ -26,7 +26,8 @@ pub fn planned_semantic_documents(archive: &Archive, dir: &Path) -> Result<Vec<S
 pub fn write_semantic_documents(archive: &Archive, dir: &Path) -> Result<usize> {
     let written = write_semantic_documents_plain(archive, dir)?;
     if let Some(root) = semantic_source_dir(dir).parent().and_then(Path::parent) {
-        fs::write(root.join("INDEXED_WITH_MOCK"), b"mock\n").map_err(Error::Io)?;
+        let mut marker = crate::paths::create_private_file(&root.join("INDEXED_WITH_MOCK"))?;
+        marker.write_all(b"mock\n").map_err(Error::Io)?;
     }
     Ok(written)
 }
@@ -40,7 +41,7 @@ pub(crate) fn write_semantic_documents_plain(archive: &Archive, dir: &Path) -> R
     let parents = archive.all_parent_chunks()?;
     for parent in &parents {
         let path = document_path(&dir, &parent.parent_id);
-        let mut file = fs::File::create(&path).map_err(Error::Io)?;
+        let mut file = crate::paths::create_private_file(&path)?;
         writeln!(file, "parent_id: {}", parent.parent_id).map_err(Error::Io)?;
         writeln!(file, "unit: parent_window").map_err(Error::Io)?;
         writeln!(file, "chat_id: {}", parent.chat_id).map_err(Error::Io)?;
