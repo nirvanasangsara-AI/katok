@@ -751,10 +751,37 @@ fn is_decimal_ipv4_shorthand(domain: &str) -> bool {
 
 fn reject_non_public_resolution(raw: &str) -> Result<()> {
     let parsed = url::Url::parse(raw).map_err(|_| Error::Kakao("cdn fetch failed".to_string()))?;
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| Error::Kakao("cdn fetch failed".to_string()))?;
-    let port = parsed.port().unwrap_or(443);
+    // `host_str()` keeps the brackets around an IPv6 literal. Passing that
+    // string to `ToSocketAddrs` looks it up as a hostname and fails, so a
+    // public literal never reaches the HTTP client. Literals are already
+    // parsed; only domain names need DNS.
+    match parsed.host() {
+        Some(url::Host::Ipv4(address)) => {
+            if is_public_ipv4(address) {
+                Ok(())
+            } else {
+                Err(Error::Kakao(
+                    "refusing CDN URL: resolved address is not public".to_string(),
+                ))
+            }
+        }
+        Some(url::Host::Ipv6(address)) => {
+            if is_public_ipv6(address) {
+                Ok(())
+            } else {
+                Err(Error::Kakao(
+                    "refusing CDN URL: resolved address is not public".to_string(),
+                ))
+            }
+        }
+        Some(url::Host::Domain(host)) => {
+            reject_non_public_domain(host, parsed.port().unwrap_or(443))
+        }
+        None => Err(Error::Kakao("cdn fetch failed".to_string())),
+    }
+}
+
+fn reject_non_public_domain(host: &str, port: u16) -> Result<()> {
     let addresses = (host, port)
         .to_socket_addrs()
         .map_err(|_| Error::Kakao("cdn fetch failed".to_string()))?;
@@ -1219,6 +1246,20 @@ mod tests {
                 "url: {url} leaked query material"
             );
         }
+    }
+
+    #[test]
+    fn public_ip_literals_are_accepted_without_dns() {
+        reject_non_public_resolution("https://[2606:4700:4700::1111]/image")
+            .expect("public IPv6 literal");
+        reject_non_public_resolution("https://1.1.1.1/image").expect("public IPv4 literal");
+
+        let ipv6_loopback =
+            reject_non_public_resolution("https://[::1]/image").expect_err("IPv6 loopback");
+        assert!(ipv6_loopback.to_string().contains("not public"));
+        let ipv4_loopback =
+            reject_non_public_resolution("https://127.0.0.1/image").expect_err("IPv4 loopback");
+        assert!(ipv4_loopback.to_string().contains("not public"));
     }
 
     #[test]
