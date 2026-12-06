@@ -14,6 +14,8 @@ Use the `katok` CLI as the only execution surface. This skill stays thin: it che
 - Do not read KakaoTalk DB files directly. Use `katok sync --source macos --json`.
 - Search commands return minimal snippets and chunk ids by default.
 - Full chunk content is shown only when the user explicitly asks for an exact result, asks to open a result, or provides a chunk id.
+- Keep `semantic_dir` inside the katok data directory. `wipe-index` will not delete a path outside it.
+- Do not print presigned CDN URLs. Their query strings are credentials, and katok omits them from errors.
 
 ## Commands
 

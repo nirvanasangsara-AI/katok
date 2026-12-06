@@ -116,6 +116,54 @@ fn cli_honors_configured_snippet_length_when_searching() {
         .stdout(predicate::str::contains("\"snippet\": \"첫 번째 \""));
 }
 
+#[test]
+fn cli_refuses_semantic_dir_outside_the_data_directory() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let config = dir.path().join("katok.toml");
+    let outside = dir.path().join("outside");
+    std::fs::create_dir(&outside).expect("outside dir");
+    std::fs::write(
+        &config,
+        format!("semantic_dir = \"{}\"\n", outside.display()),
+    )
+    .expect("write config");
+    let data_dir = dir.path().join("data");
+
+    Command::cargo_bin("katok")
+        .expect("katok binary")
+        .args([
+            "--config",
+            config.to_str().expect("utf8 config"),
+            "--data-dir",
+            data_dir.to_str().expect("utf8 data"),
+            "doctor",
+            "--json",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "semantic_dir must stay inside the data directory",
+        ));
+
+    let relative = dir.path().join("relative.toml");
+    std::fs::write(&relative, "semantic_dir = \"../outside\"\n").expect("write relative");
+    Command::cargo_bin("katok")
+        .expect("katok binary")
+        .args([
+            "--config",
+            relative.to_str().expect("utf8 config"),
+            "--data-dir",
+            data_dir.to_str().expect("utf8 data"),
+            "doctor",
+            "--json",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "semantic_dir must stay inside the data directory",
+        ));
+}
+
 fn fixture(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/kakao")

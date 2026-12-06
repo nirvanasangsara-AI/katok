@@ -32,8 +32,7 @@ impl LocalVectorStore {
     pub(crate) fn open(dir: &Path, dimension: usize) -> Result<Self> {
         crate::paths::ensure_private_dir(dir)?;
         let path = dir.join("vectors.sqlite3");
-        let conn = Connection::open(&path).map_err(Error::Sql)?;
-        ensure_private_file(&path)?;
+        let conn = crate::paths::open_private_sqlite(&path)?;
         migrate(&conn)?;
         Ok(Self { conn, dimension })
     }
@@ -144,17 +143,6 @@ impl LocalVectorStore {
         hits.truncate(limit);
         Ok(hits)
     }
-}
-
-fn ensure_private_file(path: &Path) -> Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut permissions = std::fs::metadata(path).map_err(Error::Io)?.permissions();
-        permissions.set_mode(0o600);
-        std::fs::set_permissions(path, permissions).map_err(Error::Io)?;
-    }
-    Ok(())
 }
 
 fn migrate(conn: &Connection) -> Result<()> {

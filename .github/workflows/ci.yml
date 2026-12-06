@@ -15,16 +15,21 @@ jobs:
     runs-on: macos-14
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Scan for secrets
+        run: python3 scripts/scan_secrets.py
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: 1.91.0
           components: rustfmt, clippy
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@23869a5bd66c73db3c0ac40331f3206eb23791dc # v2.9.1
 
       - name: Format
         run: cargo fmt --all -- --check
@@ -36,6 +41,11 @@ jobs:
         env:
           KATOK_EMBEDDER: local-test
         run: cargo test --all-targets
+
+      - name: Audit dependencies
+        run: |
+          cargo install cargo-audit --version 0.23.0 --locked
+          cargo audit
 
       - name: Check package
         run: cargo publish --dry-run

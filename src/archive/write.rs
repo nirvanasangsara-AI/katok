@@ -8,6 +8,12 @@ use chrono::{DateTime, Utc};
 use rusqlite::{params, OptionalExtension};
 use std::collections::{HashMap, HashSet};
 
+/// SQLite integers are `i64`. Counts and ordinals in this archive fit; a value
+/// that cannot is stored as the maximum rather than truncated by a cast.
+fn sql_len(value: usize) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}
+
 /// The statements [`Archive::replace_chunk_tail`] issues to drop a chat's chunk tail, in order.
 ///
 /// Bound as `(?1 = chat_id, ?2 = the `started_at` floor or NULL)`. They live here rather than
@@ -445,7 +451,7 @@ impl Archive {
                     chunk.started_at,
                     chunk.ended_at,
                     chunk.text,
-                    chunk.message_ids.len()
+                    sql_len(chunk.message_ids.len())
                 ],
             )
             .map_err(Error::Sql)?;
@@ -461,7 +467,7 @@ impl Archive {
                 .execute(
                     "INSERT INTO chunk_messages(chunk_id, message_id, ordinal)
                  VALUES (?1, ?2, ?3)",
-                    params![chunk.chunk_id, message_id, idx],
+                    params![chunk.chunk_id, message_id, sql_len(idx)],
                 )
                 .map_err(Error::Sql)?;
         }
@@ -483,8 +489,8 @@ impl Archive {
                     parent.started_at,
                     parent.ended_at,
                     parent.text,
-                    parent.message_count,
-                    parent.child_chunk_ids.len()
+                    sql_len(parent.message_count),
+                    sql_len(parent.child_chunk_ids.len())
                 ],
             )
             .map_err(Error::Sql)?;
@@ -493,7 +499,7 @@ impl Archive {
                 .execute(
                     "INSERT INTO parent_chunk_children(parent_id, chunk_id, ordinal)
                  VALUES (?1, ?2, ?3)",
-                    params![parent.parent_id, chunk_id, idx],
+                    params![parent.parent_id, chunk_id, sql_len(idx)],
                 )
                 .map_err(Error::Sql)?;
         }

@@ -286,6 +286,9 @@ katok send --chat <chat-id> --text "검토할 초안" --draft --accept-use-polic
 - 실제 네트워크 전송은 로그인된 공식 KakaoTalk 앱이 수행합니다.
 - 이 설명은 `send` 경로에 한정됩니다. `media` 명령의 presigned CDN 다운로드
   및 최초 모델 artifact 준비 등 다른 기능은 네트워크를 사용할 수 있습니다.
+- CDN 다운로드는 HTTPS만 사용합니다. 자격 증명이 들어 있는 URL, 로컬 이름,
+  사설·루프백 주소, 리다이렉트는 거부하고, 오류에는 서명 쿼리스트링을 남기지
+  않습니다.
 
 ## CLI 명령 요약
 
@@ -355,6 +358,8 @@ katok doctor --macos-probe --json
 - 검색 근거와 로그
 
 생성된 아카이브, 인덱스, cache, 로그는 git에 넣지 않습니다. 자동화 테스트는 합성 fixture만 사용합니다. 실제 카카오톡 smoke test는 수동으로만 수행하고, 사용자가 명시하지 않은 대화 원문은 출력하지 않습니다.
+
+아카이브 파일과 벡터 스토어는 mode `0600`, katok이 만든 데이터 디렉터리는 mode `0700`입니다. `semantic_dir`는 데이터 디렉터리 안에 있어야 하고, `wipe-index`는 그 밖의 경로를 지우지 않습니다. 취약점 제보는 [SECURITY.md](SECURITY.md)를 따르며, 공개 이슈에 비밀 값이나 대화 원문을 붙이지 않습니다. `katok --version`으로 설치된 버전을 확인할 수 있습니다.
 
 ## 개발
 

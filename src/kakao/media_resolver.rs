@@ -1,6 +1,7 @@
 //! Resolve KakaoTalk media through full cache, CDN, thumbnail, and stub tiers.
 
 use std::collections::BTreeMap;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -238,21 +239,32 @@ where
 /// 10 MB default, which silently turned every video and file larger than that
 /// into a `cdn-failed` record even though the URL was perfectly good.
 pub fn cdn_fetch(url: &str, timeout: Duration, max_bytes: u64) -> Result<Vec<u8>> {
+    validate_cdn_url(url)?;
+    reject_non_public_resolution(url)?;
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
+        .https_only(true)
+        // A redirect could retarget a checked URL at a loopback or private
+        // address. Kakao CDN signatures are direct URLs, so do not follow any.
+        .max_redirects(0)
         .build();
     let agent: ureq::Agent = config.into();
     let mut response = agent
         .get(url)
         .header("User-Agent", "KakaoTalk")
         .call()
-        .map_err(|err| Error::Kakao(format!("cdn fetch failed: {err}")))?;
+        .map_err(|_| Error::Kakao("cdn fetch failed".to_string()))?;
+    if response.status().is_redirection() {
+        return Err(Error::Kakao(
+            "cdn fetch refused a redirect response".to_string(),
+        ));
+    }
     response
         .body_mut()
         .with_config()
         .limit(max_bytes)
         .read_to_vec()
-        .map_err(|err| Error::Kakao(format!("cdn body read failed: {err}")))
+        .map_err(|_| Error::Kakao("cdn body read failed".to_string()))
 }
 
 /// Output filename for a frame whose body is not yet known.
@@ -454,7 +466,10 @@ where
             .checksum_sha1
             .as_deref()
             .filter(|value| !value.is_empty());
-        if expired {
+        if let Err(err) = validate_cdn_url(url) {
+            why.push("cdn-url-rejected".to_string());
+            errors.push(error_record(frame, "cdn", &redact_url(url), err));
+        } else if expired {
             why.push("cdn-expired".to_string());
         } else if oversized {
             // Declared size is known before the request, so an oversized body
@@ -634,11 +649,27 @@ fn write_image(body: &[u8], out: &Path) -> Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let tmp = tmp_path(out);
-    std::fs::write(&tmp, body)?;
-    std::fs::rename(&tmp, out).map_err(|err| {
+    let write_result = (|| -> Result<()> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&tmp)?;
+        use std::io::Write;
+        file.write_all(body)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, out)?;
+        crate::paths::tighten_private_file(out)?;
+        Ok(())
+    })();
+    if write_result.is_err() {
         let _ = std::fs::remove_file(&tmp);
-        Error::Io(err)
-    })
+    }
+    write_result
 }
 
 fn tmp_path(out: &Path) -> PathBuf {
@@ -658,8 +689,167 @@ fn url_expires(url: &str) -> Option<i64> {
         .find_map(|part| part.strip_prefix("expires=")?.parse::<i64>().ok())
 }
 
+fn validate_cdn_url(raw: &str) -> Result<()> {
+    let parsed = url::Url::parse(raw)
+        .map_err(|_| Error::Kakao("refusing CDN URL: invalid URL".to_string()))?;
+    if parsed.scheme() != "https" {
+        return Err(Error::Kakao(
+            "refusing CDN URL: only HTTPS is allowed".to_string(),
+        ));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(Error::Kakao(
+            "refusing CDN URL: credentials are not allowed".to_string(),
+        ));
+    }
+    match parsed.host() {
+        Some(url::Host::Domain(domain)) => {
+            let domain = domain.trim_end_matches('.').to_ascii_lowercase();
+            if domain == "localhost"
+                || domain.ends_with(".localhost")
+                || domain.ends_with(".local")
+                || domain.ends_with(".internal")
+                || domain.ends_with(".lan")
+                || domain.ends_with(".home.arpa")
+                || domain.chars().all(|ch| ch.is_ascii_digit())
+                || is_decimal_ipv4_shorthand(&domain)
+            {
+                return Err(Error::Kakao(
+                    "refusing CDN URL: local hostnames are not allowed".to_string(),
+                ));
+            }
+        }
+        Some(url::Host::Ipv4(address)) if !is_public_ipv4(address) => {
+            return Err(Error::Kakao(
+                "refusing CDN URL: non-public IP addresses are not allowed".to_string(),
+            ));
+        }
+        Some(url::Host::Ipv6(address)) if !is_public_ipv6(address) => {
+            return Err(Error::Kakao(
+                "refusing CDN URL: non-public IP addresses are not allowed".to_string(),
+            ));
+        }
+        Some(_) => {}
+        None => {
+            return Err(Error::Kakao(
+                "refusing CDN URL: a host is required".to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Reject hosts such as `127.1` that some resolvers treat as IPv4 shorthand
+/// while the URL parser still classifies them as domain names.
+fn is_decimal_ipv4_shorthand(domain: &str) -> bool {
+    let labels: Vec<&str> = domain.split('.').collect();
+    (1..=4).contains(&labels.len())
+        && labels
+            .iter()
+            .all(|label| !label.is_empty() && label.chars().all(|ch| ch.is_ascii_digit()))
+}
+
+fn reject_non_public_resolution(raw: &str) -> Result<()> {
+    let parsed = url::Url::parse(raw).map_err(|_| Error::Kakao("cdn fetch failed".to_string()))?;
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| Error::Kakao("cdn fetch failed".to_string()))?;
+    let port = parsed.port().unwrap_or(443);
+    let addresses = (host, port)
+        .to_socket_addrs()
+        .map_err(|_| Error::Kakao("cdn fetch failed".to_string()))?;
+    let mut saw_address = false;
+    for address in addresses {
+        saw_address = true;
+        if !is_public_ip(address.ip()) {
+            return Err(Error::Kakao(
+                "refusing CDN URL: resolved address is not public".to_string(),
+            ));
+        }
+    }
+    if !saw_address {
+        return Err(Error::Kakao("cdn fetch failed".to_string()));
+    }
+    Ok(())
+}
+
+fn is_public_ip(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(address) => is_public_ipv4(address),
+        IpAddr::V6(address) => is_public_ipv6(address),
+    }
+}
+
+fn is_public_ipv4(address: Ipv4Addr) -> bool {
+    let [a, b, c, _] = address.octets();
+    !matches!(
+        (a, b, c),
+        (0, _, _)
+            | (10, _, _)
+            | (100, 64..=127, _)
+            | (127, _, _)
+            | (169, 254, _)
+            | (172, 16..=31, _)
+            | (192, 0, 0)
+            | (192, 0, 2)
+            | (192, 168, _)
+            | (198, 18..=19, _)
+            | (198, 51, 100)
+            | (203, 0, 113)
+            | (224..=255, _, _)
+    )
+}
+
+fn is_public_ipv6(address: Ipv6Addr) -> bool {
+    let segments = address.segments();
+    if address.is_unspecified()
+        || address.is_loopback()
+        || address.is_multicast()
+        || (segments[0] & 0xfe00) == 0xfc00
+        || (segments[0] & 0xffc0) == 0xfe80
+        || (segments[0] == 0x2001 && segments[1] == 0x0db8)
+    {
+        return false;
+    }
+    if let Some(embedded) = embedded_ipv4(address) {
+        return is_public_ipv4(embedded);
+    }
+    true
+}
+
+fn embedded_ipv4(address: Ipv6Addr) -> Option<Ipv4Addr> {
+    let segments = address.segments();
+    let mapped = segments[..5] == [0, 0, 0, 0, 0] && segments[5] == 0xffff;
+    let compatible = segments[..6] == [0, 0, 0, 0, 0, 0];
+    let nat64 = segments[0] == 0x0064 && segments[1] == 0xff9b && segments[2..6] == [0, 0, 0, 0];
+    if mapped || compatible || nat64 {
+        return Some(Ipv4Addr::new(
+            (segments[6] >> 8) as u8,
+            segments[6] as u8,
+            (segments[7] >> 8) as u8,
+            segments[7] as u8,
+        ));
+    }
+    if segments[0] == 0x2002 {
+        return Some(Ipv4Addr::new(
+            (segments[1] >> 8) as u8,
+            segments[1] as u8,
+            (segments[2] >> 8) as u8,
+            segments[2] as u8,
+        ));
+    }
+    None
+}
+
 fn redact_url(url: &str) -> String {
-    url.split('?').next().unwrap_or(url).to_string()
+    let Ok(mut parsed) = url::Url::parse(url) else {
+        return "<invalid-cdn-url>".to_string();
+    };
+    let _ = parsed.set_username("");
+    let _ = parsed.set_password(None);
+    parsed.set_query(None);
+    parsed.set_fragment(None);
+    parsed.to_string()
 }
 
 fn join_reasons<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
@@ -787,6 +977,16 @@ mod tests {
             std::fs::read(record.path.as_ref().expect("path")).expect("image"),
             bytes_from_hex(VECTOR_IMAGE_HEX)
         );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(record.path.as_ref().expect("path"))
+                .expect("image metadata")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
     }
 
     #[test]
@@ -967,6 +1167,71 @@ mod tests {
         assert_eq!(report.records[0].tier, MediaTier::Stub);
         assert_eq!(report.records[0].tier_reason, "not-cached+cdn-expired");
         options.cdn_enabled = false;
+    }
+
+    #[test]
+    fn cdn_rejects_non_https_and_local_targets_before_fetching() {
+        for url in [
+            "http://cdn.example/image",
+            "https://localhost/image",
+            "https://sub.localhost/image",
+            "https://127.0.0.1/image",
+            "https://10.0.0.1/image",
+            "https://169.254.1.1/image",
+            "https://[::1]/image",
+            "https://[::ffff:127.0.0.1]/image",
+            "https://[::10.0.0.1]/image",
+            "https://router.home.arpa/image",
+            "https://user:pass@cdn.example/image",
+            "https://127.1/image",
+            "not a url",
+        ] {
+            let (_, dirs, options) = fixture();
+            let mut input = frame();
+            input.cdn_url = Some(url.to_string());
+
+            let report =
+                resolve_media_frames_with_fetcher(CHAT_ID, &[input], &dirs, &options, |_, _, _| {
+                    panic!("an unsafe CDN URL must be rejected before fetching")
+                })
+                .expect("resolve");
+
+            assert_eq!(report.records[0].tier, MediaTier::Stub, "url: {url}");
+            assert!(
+                report.records[0].tier_reason.contains("cdn-url-rejected"),
+                "url: {url} reason: {}",
+                report.records[0].tier_reason
+            );
+            assert_eq!(report.errors.len(), 1, "url: {url}");
+            assert_eq!(report.errors[0].stage, "cdn", "url: {url}");
+            assert!(
+                report.errors[0].error.contains("refusing CDN URL"),
+                "url: {url} error: {}",
+                report.errors[0].error
+            );
+            assert!(
+                !report.errors[0].path.contains("pass"),
+                "url: {url} leaked credentials in {}",
+                report.errors[0].path
+            );
+            assert!(
+                !report.errors[0].error.contains("secret"),
+                "url: {url} leaked query material"
+            );
+        }
+    }
+
+    #[test]
+    fn redacted_cdn_error_drops_the_signed_query() {
+        assert_eq!(
+            redact_url("https://cdn.example/image?expires=1900000000&secret=x"),
+            "https://cdn.example/image"
+        );
+        assert_eq!(
+            redact_url("https://user:pass@cdn.example/image?token=abc"),
+            "https://cdn.example/image"
+        );
+        assert_eq!(redact_url("::::"), "<invalid-cdn-url>");
     }
 
     #[test]
