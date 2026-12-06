@@ -76,8 +76,12 @@ pub(crate) fn open_database(path: &Path, key: &str) -> Result<Connection> {
             "refusing SQLCipher key that is not 256 lowercase hex characters".to_string(),
         ));
     }
+    // Canonicalize the parent only. On macOS, temp paths sit under `/var`,
+    // a symlink to `/private/var`, and SQLCipher's NOFOLLOW open rejects that
+    // ancestor. The database file itself is still opened with NOFOLLOW.
+    let open_path = crate::paths::sqlite_open_path(path)?;
     let conn = Connection::open_with_flags(
-        path,
+        &open_path,
         OpenFlags::SQLITE_OPEN_READ_ONLY
             | OpenFlags::SQLITE_OPEN_NO_MUTEX
             | OpenFlags::SQLITE_OPEN_NOFOLLOW,
