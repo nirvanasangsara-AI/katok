@@ -248,7 +248,14 @@ mod tests {
         let data = dir.path().join("data");
         ensure_private_dir(&data).expect("data dir");
         let inside = resolve_inside_data_dir(&data, Path::new("custom-semantic")).expect("inside");
-        assert_eq!(inside, data.join("custom-semantic"));
+        // macOS exposes `/var` as a symlink to `/private/var`, including temp
+        // directories, so the resolved path is the canonical one.
+        assert_eq!(
+            inside,
+            data.canonicalize()
+                .expect("canonical data dir")
+                .join("custom-semantic")
+        );
 
         let outside = dir.path().join("outside");
         std::fs::create_dir(&outside).expect("outside");
