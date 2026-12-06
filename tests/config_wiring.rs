@@ -164,6 +164,42 @@ fn cli_refuses_semantic_dir_outside_the_data_directory() {
         ));
 }
 
+#[test]
+fn cli_wipe_index_does_not_follow_an_in_tree_symlink() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let data_dir = dir.path().join("data");
+    let exports = data_dir.join("exports");
+    std::fs::create_dir_all(&exports).expect("exports");
+    let marker = exports.join("transcript.md");
+    std::fs::write(&marker, b"keep").expect("marker");
+    symlink(&exports, data_dir.join("semantic")).expect("semantic symlink");
+
+    Command::cargo_bin("katok")
+        .expect("katok binary")
+        .args([
+            "--data-dir",
+            data_dir.to_str().expect("utf8 data"),
+            "wipe-index",
+            "--yes",
+            "--json",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "semantic_dir must stay inside the data directory",
+        ));
+
+    assert_eq!(std::fs::read(&marker).expect("marker survives"), b"keep");
+    assert!(data_dir
+        .join("semantic")
+        .symlink_metadata()
+        .expect("link metadata")
+        .file_type()
+        .is_symlink());
+}
+
 fn fixture(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/kakao")

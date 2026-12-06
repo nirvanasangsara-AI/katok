@@ -571,12 +571,16 @@ fn run_wipe_index(yes: bool, json: bool, semantic_dir: &Path, data_dir: &Path) -
         anyhow::bail!("refusing to wipe semantic index without --yes");
     }
     if semantic_dir.exists() {
+        let metadata = std::fs::symlink_metadata(semantic_dir)
+            .context("inspect semantic index before wiping it")?;
+        if metadata.file_type().is_symlink() {
+            anyhow::bail!("refusing to wipe a semantic index path that is a symbolic link");
+        }
         katok::paths::ensure_deletable_child(data_dir, semantic_dir)
             .context("refusing to wipe a semantic index outside the data directory")?;
-        let target = semantic_dir
-            .canonicalize()
-            .context("resolve semantic index before wiping it")?;
-        std::fs::remove_dir_all(&target).context("remove semantic index")?;
+        // Delete this directory, not a canonicalized path. Canonicalizing
+        // first follows a symlink and would remove the link target.
+        std::fs::remove_dir_all(semantic_dir).context("remove semantic index")?;
     }
     print_payload(json, &serde_json::json!({"semantic_removed": true}))
 }

@@ -30,17 +30,22 @@ pub fn ensure_private_dir(path: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-/// Resolve `configured` as a directory that stays strictly inside `data_dir`.
+/// Resolve `configured` as a real directory that stays strictly inside `data_dir`.
 ///
-/// Relative values are joined onto `data_dir`. An existing symlink is followed
-/// for the check, so a link that points outside the data directory is rejected
-/// rather than treated as an in-tree path.
+/// Relative values are joined onto `data_dir`. The final path must not be a
+/// symlink. Following that link would make index writes and `wipe-index` use
+/// some other directory as the semantic index, including one that also holds
+/// unrelated files. Ancestor links are still resolved so the containment check
+/// sees the real path.
 pub fn resolve_inside_data_dir(data_dir: &Path, configured: &Path) -> Result<PathBuf> {
     let candidate = if configured.is_absolute() {
         configured.to_path_buf()
     } else {
         data_dir.join(configured)
     };
+    if is_symlink(&candidate)? {
+        return Err(Error::InvalidSemanticPath(configured.to_path_buf()));
+    }
     let root = data_dir.canonicalize().map_err(Error::Io)?;
     let resolved = resolve_with_missing_suffix(&candidate)?;
     if resolved == root || !resolved.starts_with(&root) {
@@ -100,6 +105,14 @@ pub(crate) fn tighten_private_file(path: &Path) -> Result<()> {
         std::fs::set_permissions(path, permissions).map_err(Error::Io)?;
     }
     Ok(())
+}
+
+fn is_symlink(path: &Path) -> Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(metadata.file_type().is_symlink()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(Error::Io(err)),
+    }
 }
 
 fn sqlite_open_path(path: &Path) -> Result<PathBuf> {
@@ -242,6 +255,16 @@ mod tests {
         assert!(resolve_inside_data_dir(&data, &outside).is_err());
         assert!(resolve_inside_data_dir(&data, Path::new("../outside")).is_err());
         assert!(resolve_inside_data_dir(&data, Path::new(".")).is_err());
+
+        let exports = data.join("exports");
+        std::fs::create_dir(&exports).expect("exports");
+        std::fs::write(exports.join("transcript.md"), b"keep").expect("marker");
+        std::os::unix::fs::symlink(&exports, data.join("semantic")).expect("symlink");
+        assert!(resolve_inside_data_dir(&data, Path::new("semantic")).is_err());
+        assert_eq!(
+            std::fs::read(exports.join("transcript.md")).expect("marker"),
+            b"keep"
+        );
     }
 
     #[test]

@@ -38,8 +38,11 @@ PATTERNS = {
     "google-api-key": re.compile(r"\bAIza[0-9A-Za-z\-_]{35}\b"),
     "huggingface-token": re.compile(r"\bhf_[A-Za-z0-9]{20,}\b"),
     "npm-token": re.compile(r"\bnpm_[A-Za-z0-9]{20,}\b"),
+    "crates-io-token": re.compile(r"\bcio[A-Za-z0-9]{20,}\b"),
+    # Cargo credentials use a bare `token = "..."` field. `access_token` is
+    # already covered; `\btoken\b` does not match inside `seen_token`.
     "assigned-secret": re.compile(
-        r"""(?i)\b(?:api[_-]?key|secret|password|passwd|access[_-]?token)\b\s*[:=]\s*['"]([A-Za-z0-9+/=_\-]{16,})['"]"""
+        r"""(?i)\b(?:api[_-]?key|secret|password|passwd|access[_-]?token|token)\b\s*[:=]\s*['"]([A-Za-z0-9+/=_\-]{16,})['"]"""
     ),
     "home-path": re.compile(
         r"/Users/(?!example\b|me\b|user\b|username\b|yourname\b)[A-Za-z0-9._-]+/"
