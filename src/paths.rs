@@ -115,7 +115,7 @@ fn is_symlink(path: &Path) -> Result<bool> {
     }
 }
 
-fn sqlite_open_path(path: &Path) -> Result<PathBuf> {
+pub(crate) fn sqlite_open_path(path: &Path) -> Result<PathBuf> {
     match (path.parent(), path.file_name()) {
         (Some(parent), Some(name)) if parent.as_os_str().is_empty() => Ok(PathBuf::from(name)),
         (Some(parent), Some(name)) => {
